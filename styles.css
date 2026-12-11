@@ -969,6 +969,7 @@ body.admin-mode .btn-add-work { display: flex; }
 .work-card[data-category="exam"]::before     { background: linear-gradient(90deg, #ff5e7a, #ff8c94); }
 .work-card[data-category="quiz"]::before     { background: linear-gradient(90deg, #6c63ff, #a78bfa); }
 .work-card[data-category="activity"]::before { background: linear-gradient(90deg, #3ecfcf, #22d3a5); }
+.work-card[data-category="project"]::before  { background: linear-gradient(90deg, #f7971e, #fbbf24); }
 
 .work-card:hover {
   background: var(--bg-card-hover);
@@ -995,6 +996,7 @@ body.admin-mode .btn-add-work { display: flex; }
 .badge-exam     { background: rgba(255,94,122,0.15); color: #ff5e7a; border: 1px solid rgba(255,94,122,0.25); }
 .badge-quiz     { background: rgba(108,99,255,0.15); color: var(--accent-3); border: 1px solid rgba(108,99,255,0.25); }
 .badge-activity { background: rgba(62,207,207,0.15); color: var(--accent-2); border: 1px solid rgba(62,207,207,0.25); }
+.badge-project  { background: rgba(251,191,36,0.15); color: var(--warning); border: 1px solid rgba(251,191,36,0.25); }
 
 .card-actions {
   display: none;

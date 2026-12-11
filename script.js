@@ -4,6 +4,12 @@
 // ============================================================
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { 
   getFirestore, 
   doc, 
@@ -26,14 +32,15 @@ const firebaseConfig = {
   appId: "1:257975218911:web:d5a7e0dd3db65f4a49ef6a"
 };
 
-const app = initializeApp(firebaseConfig);
-const db  = getFirestore(app);
+const app  = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db   = getFirestore(app);
 
 const PROFILE_DOC_ID = 'main_profile';
 const WORKS_COLLECTION = 'school_works';
 
 /* ── Constants ── */
-const ADMIN_PASSWORD = 'kurtdcit26';
+const ADMIN_EMAIL    = 'kurtjoshuagg1@gmail.com';
 const LS_PROFILE_KEY = 'portfolio_profile';
 const LS_WORKS_KEY   = 'portfolio_works';
 
@@ -140,70 +147,91 @@ function toggleDrawer(forceClose = false) {
 }
 
 /* ── Admin Mode ── */
+function setAdminUI(enabled) {
+  state.isAdmin = enabled;
+  document.body.classList.toggle('admin-mode', enabled);
+  const label = enabled ? 'Exit Admin' : 'Admin Access';
+
+  const btn = $('btn-admin');
+  if (btn) {
+    btn.classList.toggle('active', enabled);
+    const span = btn.querySelector('span');
+    if (span) span.textContent = label;
+  }
+  const drawerBtn = $('drawer-btn-admin');
+  if (drawerBtn) {
+    drawerBtn.classList.toggle('active', enabled);
+    const drawerSpan = $('drawer-admin-text');
+    if (drawerSpan) drawerSpan.textContent = label;
+  }
+  const badge = $('admin-badge');
+  if (badge) badge.classList.toggle('visible', enabled);
+  renderProfile();
+}
+
 function openAdminModal() {
   if (state.isAdmin) {
     exitAdmin();
     return;
   }
   $('admin-pw-input').value = '';
+  $('pw-error').textContent = '⚠️ Incorrect password. Please try again.';
   $('pw-error').classList.remove('visible');
   openModal('modal-admin');
   setTimeout(() => $('admin-pw-input').focus(), 100);
 }
 
-function submitAdminLogin() {
-  const pw = $('admin-pw-input').value.trim();
-  if (pw === ADMIN_PASSWORD) {
+async function submitAdminLogin() {
+  const pwInput = $('admin-pw-input');
+  const loginBtn = $('btn-login');
+  const pwError = $('pw-error');
+  const pw = pwInput.value;
+
+  if (!pw) {
+    pwError.textContent = '⚠️ Please enter your admin password.';
+    pwError.classList.add('visible');
+    pwInput.focus();
+    return;
+  }
+
+  if (loginBtn) loginBtn.disabled = true;
+  pwError.classList.remove('visible');
+
+  try {
+    await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pw);
     closeModal('modal-admin');
-    enterAdmin();
-  } else {
-    $('pw-error').classList.add('visible');
-    $('admin-pw-input').value = '';
-    $('admin-pw-input').focus();
-    $('admin-pw-input').classList.add('shake');
-    setTimeout(() => $('admin-pw-input').classList.remove('shake'), 400);
+    if (!state.isAdmin) setAdminUI(true);
+    showToast('Admin mode activated. Full controls unlocked.', 'success');
+  } catch (err) {
+    console.warn('Admin login error:', err);
+    if (err.code === 'auth/too-many-requests') {
+      pwError.textContent = '⚠️ Too many attempts. Please wait a moment and try again.';
+    } else if (
+      err.code === 'auth/wrong-password' ||
+      err.code === 'auth/invalid-credential' ||
+      err.code === 'auth/invalid-login-credentials'
+    ) {
+      pwError.textContent = '⚠️ Incorrect password. Please try again.';
+    } else {
+      pwError.textContent = '⚠️ ' + (err.message || 'Authentication failed.');
+    }
+    pwError.classList.add('visible');
+    pwInput.value = '';
+    pwInput.focus();
+    pwInput.classList.add('shake');
+    setTimeout(() => pwInput.classList.remove('shake'), 400);
+  } finally {
+    if (loginBtn) loginBtn.disabled = false;
   }
 }
 
-function enterAdmin() {
-  state.isAdmin = true;
-  document.body.classList.add('admin-mode');
-  const btn = $('btn-admin');
-  if (btn) {
-    btn.classList.add('active');
-    const span = btn.querySelector('span');
-    if (span) span.textContent = 'Exit Admin';
+async function exitAdmin() {
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.warn('Sign out notice:', err);
   }
-  const drawerBtn = $('drawer-btn-admin');
-  if (drawerBtn) {
-    drawerBtn.classList.add('active');
-    const drawerSpan = $('drawer-admin-text');
-    if (drawerSpan) drawerSpan.textContent = 'Exit Admin';
-  }
-  const badge = $('admin-badge');
-  if (badge) badge.classList.add('visible');
-  renderProfile();
-  showToast('Admin mode activated. Full controls unlocked.', 'success');
-}
-
-function exitAdmin() {
-  state.isAdmin = false;
-  document.body.classList.remove('admin-mode');
-  const btn = $('btn-admin');
-  if (btn) {
-    btn.classList.remove('active');
-    const span = btn.querySelector('span');
-    if (span) span.textContent = 'Admin Access';
-  }
-  const drawerBtn = $('drawer-btn-admin');
-  if (drawerBtn) {
-    drawerBtn.classList.remove('active');
-    const drawerSpan = $('drawer-admin-text');
-    if (drawerSpan) drawerSpan.textContent = 'Admin Access';
-  }
-  const badge = $('admin-badge');
-  if (badge) badge.classList.remove('visible');
-  renderProfile();
+  setAdminUI(false);
   showToast('Exited admin mode.', 'success');
 }
 
@@ -273,9 +301,11 @@ function renderProfile() {
   const exams      = state.works.filter(w => w.category === 'exam').length;
   const quizzes    = state.works.filter(w => w.category === 'quiz').length;
   const activities = state.works.filter(w => w.category === 'activity').length;
+  const projects   = state.works.filter(w => w.category === 'project').length;
   $('stat-exams').textContent      = exams;
   $('stat-quizzes').textContent    = quizzes;
   $('stat-activities').textContent = activities;
+  $('stat-projects').textContent   = projects;
 
   // Info cards
   $('info-school').textContent = p.school || '—';
@@ -465,6 +495,7 @@ function renderWorks() {
     exam:     state.works.filter(w => w.category === 'exam').length,
     quiz:     state.works.filter(w => w.category === 'quiz').length,
     activity: state.works.filter(w => w.category === 'activity').length,
+    project:  state.works.filter(w => w.category === 'project').length,
   };
   document.querySelectorAll('.filter-pill').forEach(btn => {
     const key = btn.dataset.filter;
@@ -656,6 +687,7 @@ function openAddWork() {
   $('work-modal-subtitle').textContent = 'Fill in the details for the new item.';
   $('work-modal-icon').textContent     = '📄';
   $('work-form').reset();
+  $('work-file-input').value = '';
   $('upload-file-name').textContent = '';
   $('selected-file-display').style.display = 'none';
   openModal('modal-work');
@@ -666,6 +698,7 @@ function openEditWork(id) {
   const work = state.works.find(w => w.id === id);
   if (!work) return;
   state.editingWorkId = id;
+  $('work-file-input').value = '';
 
   $('work-modal-title').textContent    = 'Edit School Work';
   $('work-modal-subtitle').textContent = 'Update the details below.';
@@ -688,6 +721,9 @@ function openEditWork(id) {
 }
 
 async function submitWorkForm() {
+  const saveBtn = $('btn-save-work');
+  if (saveBtn && saveBtn.disabled) return;
+
   const title    = $('work-title').value.trim();
   const category = $('work-category').value;
   const date     = $('work-date').value;
@@ -698,72 +734,95 @@ async function submitWorkForm() {
     return;
   }
 
+  const originalBtnHtml = saveBtn ? saveBtn.innerHTML : '';
+  const setSaving = (saving) => {
+    if (!saveBtn) return;
+    saveBtn.disabled = saving;
+    saveBtn.innerHTML = saving ? 'Saving…' : originalBtnHtml;
+  };
+
   const fileInput = $('work-file-input');
   const file = fileInput.files[0];
 
   async function finalize(fileData, fileName) {
-    if (state.editingWorkId) {
-      // Edit
-      const workId = state.editingWorkId;
-      const idx = state.works.findIndex(w => w.id === workId);
-      const existing = idx !== -1 ? state.works[idx] : {};
-      const updatedWork = {
-        ...existing,
-        id: workId,
-        title,
-        category,
-        date,
-        description: desc,
-        ...(fileData !== undefined ? { file: fileData, fileName } : {})
-      };
+    let savedOk = false;
+    try {
+      if (state.editingWorkId) {
+        const workId = state.editingWorkId;
+        const idx = state.works.findIndex(w => w.id === workId);
+        const existing = idx !== -1 ? state.works[idx] : {};
+        const updatedWork = {
+          ...existing,
+          id: workId,
+          title,
+          category,
+          date,
+          description: desc,
+          ...(fileData !== undefined ? { file: fileData, fileName } : {})
+        };
 
-      if (idx !== -1) state.works[idx] = updatedWork;
-
-      try {
         await setDocWork(doc(db, WORKS_COLLECTION, workId), updatedWork);
+        if (idx !== -1) state.works[idx] = updatedWork;
+        savedOk = true;
         showToast('Work updated & synced across devices!', 'success');
-      } catch (err) {
-        console.error('Error updating work in Firestore:', err);
-        showToast('Saved locally (Sync error)', 'error');
-      }
-    } else {
-      // Add
-      const newId = 'w_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      const newWork = {
-        id: newId,
-        title,
-        category,
-        date,
-        description: desc,
-        file: fileData || null,
-        fileName: fileName || (file ? file.name : (title + '.pdf')),
-        createdAt: Date.now()
-      };
+      } else {
+        const newId = 'w_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        const newWork = {
+          id: newId,
+          title,
+          category,
+          date,
+          description: desc,
+          file: fileData || null,
+          fileName: fileName || (file ? file.name : (title + '.pdf')),
+          createdAt: Date.now()
+        };
 
-      state.works.unshift(newWork);
-
-      try {
         await setDocWork(doc(db, WORKS_COLLECTION, newId), newWork);
+        if (!state.works.some(w => w.id === newId)) {
+          state.works.unshift(newWork);
+        }
+        savedOk = true;
         showToast('Work added & synced across all devices!', 'success');
-      } catch (err) {
-        console.error('Error adding work to Firestore:', err);
-        showToast('Saved locally (Sync error)', 'error');
+      }
+
+      cacheWorksLocally(state.works);
+      closeModal('modal-work');
+      renderWorks();
+      renderProfile();
+    } catch (err) {
+      console.error('Error saving work to Firestore:', err);
+      showToast('Failed to save: ' + (err.code || err.message), 'error');
+    } finally {
+      setSaving(false);
+      if (!savedOk) {
+        renderWorks();
+        renderProfile();
       }
     }
-
-    cacheWorksLocally(state.works);
-    closeModal('modal-work');
-    renderWorks();
-    renderProfile();
   }
 
+  setSaving(true);
+
   if (file) {
-    // Check file size (Firestore documents have 1MB limit for inline base64)
-    if (file.size > 850 * 1024) {
-      showToast('Notice: For files over 850KB, consider smaller files or compressed PDFs for Firestore.', 'error');
-    }
     const reader = new FileReader();
-    reader.onload = e => finalize(e.target.result, file.name);
+    reader.onerror = () => {
+      setSaving(false);
+      showToast('Failed to read the selected file.', 'error');
+    };
+    reader.onload = e => {
+      const dataUrl = e.target.result;
+      if (file.type && file.type.startsWith('image/') && dataUrl.length > 900 * 1024) {
+        resizeImage(dataUrl, 1200, 1200, compressedUrl => finalize(compressedUrl, file.name));
+        return;
+      }
+      if (dataUrl.length > 980 * 1024) {
+        setSaving(false);
+        showToast('File is too large for Firestore (~730KB max before base64). Please upload a smaller file.', 'error');
+        return;
+      }
+      finalize(dataUrl, file.name);
+    };
     reader.readAsDataURL(file);
   } else {
     finalize(undefined, undefined);
@@ -797,7 +856,7 @@ async function executeDelete() {
     showToast('Item deleted across all devices.', 'success');
   } catch (err) {
     console.error('Error deleting from Firestore:', err);
-    showToast('Deleted locally (Sync error)', 'error');
+    showToast('Sync error: ' + (err.code || err.message), 'error');
   }
 }
 
@@ -965,6 +1024,14 @@ function init() {
   // Attach filter listeners
   document.querySelectorAll('.filter-pill').forEach(btn => {
     btn.addEventListener('click', () => setFilter(btn.dataset.filter));
+  });
+
+  // Sync admin state with Firebase Auth session
+  onAuthStateChanged(auth, user => {
+    const isSignedInAdmin = Boolean(user && user.email === ADMIN_EMAIL);
+    if (isSignedInAdmin !== state.isAdmin) {
+      setAdminUI(isSignedInAdmin);
+    }
   });
 
   // Start real-time Firestore sync
