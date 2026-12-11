@@ -330,6 +330,28 @@ function renderContactPills(p) {
   });
 }
 
+/* ── Safe LocalStorage Helpers ── */
+function safeSetLocalStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (err) {
+    console.warn(`LocalStorage write skipped for "${key}":`, err);
+    return false;
+  }
+}
+
+function cacheWorksLocally(worksList) {
+  if (safeSetLocalStorage(LS_WORKS_KEY, worksList)) return;
+  // Base64 file payloads can exceed the ~5MB localStorage quota; fall back to metadata only.
+  const lightweightWorks = worksList.map(({ file, ...rest }) => rest);
+  if (!safeSetLocalStorage(LS_WORKS_KEY, lightweightWorks)) {
+    try {
+      localStorage.removeItem(LS_WORKS_KEY);
+    } catch (_) {}
+  }
+}
+
 /* ── Save Profile to Firestore & LocalStorage ── */
 async function saveProfileChanges() {
   if (!state.isAdmin) return;
@@ -347,7 +369,7 @@ async function saveProfileChanges() {
   };
 
   state.profile = updatedProfile;
-  localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(updatedProfile));
+  safeSetLocalStorage(LS_PROFILE_KEY, updatedProfile);
   renderProfile();
 
   try {
@@ -377,7 +399,7 @@ $('photo-file-input').addEventListener('change', function () {
     // Scale image down if high resolution
     resizeImage(rawDataUrl, 400, 400, async (compressedUrl) => {
       state.profile.photo = compressedUrl;
-      localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(state.profile));
+      safeSetLocalStorage(LS_PROFILE_KEY, state.profile);
       renderProfile();
 
       try {
@@ -427,7 +449,7 @@ function getFilteredWorks() {
   return state.works.filter(w => {
     const matchCat    = state.activeFilter === 'all' || w.category === state.activeFilter;
     const q           = state.searchQuery.toLowerCase();
-    const matchSearch = !q || w.title.toLowerCase().includes(q) || (w.description || '').toLowerCase().includes(q);
+    const matchSearch = !q || (w.title || '').toLowerCase().includes(q) || (w.description || '').toLowerCase().includes(q);
     return matchCat && matchSearch;
   });
 }
@@ -470,13 +492,14 @@ function renderWorks() {
 }
 
 function buildWorkCard(work, idx) {
+  const category = work.category || 'other';
   const card = el('div', 'work-card');
-  card.dataset.category = work.category;
+  card.dataset.category = category;
   card.dataset.id = work.id;
   card.style.animationDelay = `${idx * 50}ms`;
 
-  const badgeClass = `badge-${work.category}`;
-  const categoryLabel = work.category.charAt(0).toUpperCase() + work.category.slice(1);
+  const badgeClass = `badge-${category}`;
+  const categoryLabel = category.charAt(0).toUpperCase() + category.slice(1);
 
   card.innerHTML = `
     <div class="card-header">
@@ -508,7 +531,7 @@ function buildWorkCard(work, idx) {
 
 function escapeHtml(str) {
   if (!str) return '';
-  return str
+  return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -618,7 +641,9 @@ function openPreview(id) {
 function setFilter(filter) {
   state.activeFilter = filter;
   document.querySelectorAll('.filter-pill').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.filter === filter);
+    const isActive = btn.dataset.filter === filter;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
   });
   renderWorks();
 }
@@ -726,7 +751,7 @@ async function submitWorkForm() {
       }
     }
 
-    localStorage.setItem(LS_WORKS_KEY, JSON.stringify(state.works));
+    cacheWorksLocally(state.works);
     closeModal('modal-work');
     renderWorks();
     renderProfile();
@@ -762,7 +787,7 @@ async function executeDelete() {
   state.works = state.works.filter(w => w.id !== idToDelete);
   pendingDeleteId = null;
 
-  localStorage.setItem(LS_WORKS_KEY, JSON.stringify(state.works));
+  cacheWorksLocally(state.works);
   closeModal('modal-delete');
   renderWorks();
   renderProfile();
@@ -819,11 +844,13 @@ function setupFirestoreListeners() {
     onSnapshot(profileRef, snapshot => {
       if (snapshot.exists()) {
         state.profile = { ...DEFAULT_PROFILE, ...snapshot.data() };
-        localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(state.profile));
+        safeSetLocalStorage(LS_PROFILE_KEY, state.profile);
         renderProfile();
       } else {
         // Create initial profile in Firestore if not existing yet
-        setDoc(profileRef, DEFAULT_PROFILE);
+        setDoc(profileRef, DEFAULT_PROFILE).catch(err => {
+          console.warn('Firestore initial profile write notice:', err);
+        });
       }
     }, err => {
       console.warn('Firestore profile listener notice:', err);
@@ -845,7 +872,7 @@ function setupFirestoreListeners() {
       
       if (worksList.length > 0 || snapshot.metadata.hasPendingWrites === false) {
         state.works = worksList;
-        localStorage.setItem(LS_WORKS_KEY, JSON.stringify(worksList));
+        cacheWorksLocally(worksList);
         renderWorks();
         renderProfile();
       }
@@ -862,8 +889,18 @@ function loadLocalFallback() {
   try {
     const p = localStorage.getItem(LS_PROFILE_KEY);
     const w = localStorage.getItem(LS_WORKS_KEY);
-    if (p) state.profile = JSON.parse(p);
-    if (w) state.works   = JSON.parse(w);
+    if (p) {
+      const parsedProfile = JSON.parse(p);
+      if (parsedProfile && typeof parsedProfile === 'object') {
+        state.profile = { ...DEFAULT_PROFILE, ...parsedProfile };
+      }
+    }
+    if (w) {
+      const parsedWorks = JSON.parse(w);
+      if (Array.isArray(parsedWorks)) {
+        state.works = parsedWorks;
+      }
+    }
   } catch (e) {
     console.warn('LocalStorage parse notice:', e);
   }
